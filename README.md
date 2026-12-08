@@ -106,7 +106,7 @@ jupyter notebook notebooks/03_analysis.ipynb
 - **Interactive BI Dashboard (Live Web App):** Included directly in the project preview (`Overview` & `SQL & Statistics` views with interactive Region, Product, Channel, Risk Tier, and Cohort filters).
 - **Static Snapshot & PDF Report:** [`reports/dashboard.png`](reports/dashboard.png) and [`reports/visual_report.pdf`](reports/visual_report.pdf).
 - **Looker Studio Export:** Compatible with `data/capstone.db` / `reports/stakeholder_summary.xlsx` following Lab 4.7 KPI scorecard, trend, breakdown, and filter-control design principles.
-
+- **Live Looker Studio Dashboard:** https://datastudio.google.com/reporting/dcc53805-67fc-4459-bc1a-1d502b6251cc
 ---
 
 ## 7. Author Details
