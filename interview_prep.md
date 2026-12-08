@@ -1,48 +1,56 @@
-# Junior Data Analyst Interview Preparation — Owen Sichere
+# Junior Data Analyst Interview Preparation — OWEN SICHERE
 
-## Part 1 — Five Technical Interview Questions & Answers
+## Part 1: Five Technical Questions
 
-### 1. Explain a `LEFT JOIN` (and when it differs from an `INNER JOIN`).
-A `LEFT JOIN` returns **all rows from the left table** and matching rows from the right table, filling `NULL` wherever the right table has no match; an `INNER JOIN` returns **only rows that match in both tables**.
-- **In practice (from my KopaFlow Capstone):** When joining `loans` (left, 4,800 rows) to pre-aggregated `loan_dpd` (right), `LEFT JOIN` kept every disbursed loan—even newly disbursed loans with zero installments yet—while `COALESCE(had_dpd_30_plus, 0)` avoided dropping active facilities. I also learned to pre-aggregate 1-to-many child tables (`repayments`) inside a CTE first so `JOIN`s never inflate `SUM(principal_kes)`.
+### 1. Explain a `LEFT JOIN` and how you prevent a fan-out join bug
+A `LEFT JOIN` returns every row from the left (primary) table and matches rows from the right table where the join condition holds. If no match exists in the right table, the right-table columns return `NULL`, preserving all records from the left table.
 
-### 2. How do you handle missing data in a dataset?
-I never blindly drop or zero-fill missing values before diagnosing *why* they are missing:
-1. **Audit first:** Quantify missingness per column and check whether missingness correlates with another segment (MCAR vs. MAR).
-2. **Choose the right strategy by variable type:**
-   - **Skewed numeric features (e.g., `monthly_income_kes`, `interest_rate`):** Impute using the **grouped median** (`risk_tier` median for income, `product_type` median for interest rate) so outliers don't distort typical values.
-   - **Categorical fields (e.g., `channel`):** Impute with mode or explicit `'Unknown'` depending on downstream reporting.
-   - **Corrupted identifiers / orphan foreign keys (e.g., 15 orphan loans):** Drop and log in the cleaning audit so referential integrity holds.
-
-### 3. When do you use the Mean vs. the Median?
-- **Mean** is the arithmetic average and is best for roughly symmetric distributions without extreme outliers—or when total volume matters (e.g., `total_principal / loan_count` gives average ticket KES 42,221).
-- **Median** is the 50th percentile and is superior for **skewed distributions or outliers**, such as borrower monthly income or loan amounts (where a few KES 220K Asset Finance loans pull the mean KES 42,221 above the median KES 35,800). In my `src/cleaning.py` pipeline, I used grouped **medians** for imputation specifically to resist outlier bias.
-
-### 4. What does a `p`-value mean?
-A `p`-value is the probability of observing a test statistic at least as extreme as the one measured **assuming the null hypothesis ($H_0$: no difference or no relationship) is true**.
-- It is **not** the probability that $H_0$ is true; rather, if $p < \alpha$ (typically $0.05$ or $0.001$), the observed pattern is unlikely due to random sampling noise alone, so we reject $H_0$.
-- **Example from KopaFlow:** Comparing acquisition channels gave $\chi^2 = 189.85, p = 5.95 \times 10^{-42}$, and comparing performing vs. defaulted borrower income gave Welch $t = 7.24, p = 4.48 \times 10^{-13}$—confirming the default differences are statistically real, not chance fluctuations.
-
-### 5. How would you investigate a sudden drop in sales (or loan disbursements)?
-I follow a structured 5-step funnel to isolate root cause before recommending action:
-1. **Verify data & pipeline integrity first:** Check ETL timestamps, missing files, schema changes, or duplicate/dropped records so we don't chase a reporting bug.
-2. **Segment the drop:** Break volume down by **time** (exact day/week drop started), **channel** (Mobile App vs. USSD vs. Agent), **region/branch**, and **product/tier** (`GROUP BY ...` + `LAG()` MoM comparison) to see if the drop is broad or localised.
-3. **Decompose into Drivers:** Check `Volume = Traffic/Applicants × Approval/Conversion Rate × Average Ticket Size`.
-4. **Cross-check operational & external causes:** App outage, KYC gate tightening, pricing/interest change, competitor promo, or regional seasonality.
-5. **Quantify & report:** Present the affected segment, root cause, KES revenue impact, and immediate recovery test to stakeholders.
+**Preventing a fan-out join:** A fan-out occurs when the right table contains multiple matching rows per key (one-to-many or many-to-many), multiplying left-table rows and silently inflating `SUM()` or `COUNT()` metrics. Before joining, I inspect key uniqueness (`COUNT(*) vs. COUNT(DISTINCT key)`) and pre-aggregate the child table inside a CTE (`GROUP BY join_key`) so the join operates at a strict 1:1 grain.
 
 ---
 
-## Part 2 — Two Behavioural Stories (STAR Method)
+### 2. How do you handle missing data in a dataset?
+First, I quantify the proportion and pattern of missingness using `df.isna().sum()` in pandas and check whether values are missing completely at random or tied to a specific business process (e.g., unrecorded fields for older cohorts).
+- **Drop rows/columns** only when missingness is negligible (<2–5%) or a column is >60–70% empty and non-recoverable.
+- **Impute numerically** using the **median** when distributions are skewed (to avoid outlier distortion) or grouped medians by segment, rather than a blind global mean.
+- **Impute categorically** with an explicit `"Unknown"` or `"Missing"` label (or flag column `is_missing`) when missingness itself carries analytical signal—such as incomplete onboarding records.
 
-### Story 1: Diagnosing and Fixing a SQL Join Fan-Out Inflation Bug
-- **Situation:** While building Q1 of my KopaFlow Capstone (`sql/queries.sql`) to report principal and PAR 30+ by Product Type × Risk Tier, the query totals came out ~4× higher than my Python scorecard (KES 86.9M in a single segment instead of KES 13.3M).
-- **Task:** Identify why SQLite and Python disagreed and reconcile every KPI across SQL, Python, Excel, and Looker Studio.
-- **Action:** I inspected the table grain and realised joining `loans` directly to `repayments` (1-to-many installments) duplicated `l.principal_kes` across every installment row. I refactored Q1 using a `WITH loan_dpd AS (SELECT loan_id, MAX(is_dpd_30_plus) ... GROUP BY loan_id)` CTE to collapse `repayments` to loan grain before `LEFT JOIN`ing.
-- **Result:** Total principal reconciled **100% to KES 202.66M** across SQL, Python, Excel, and Looker Studio, and I caught the exact same fan-out pattern early when designing Q5.
+---
 
-### Story 2: Challenging a Vanity Growth Metric with Net Risk-Adjusted Analysis
-- **Situation:** USSD accounted for **1,581 loans (33% of loan count)** and looked like a major growth engine on raw volume charts.
-- **Task:** Evaluate whether USSD growth was actually profitable for KopaFlow after accounting for KYC verification and credit defaults.
-- **Action:** In Q4 (`sql/queries.sql`), I combined interest + fee revenue minus a 65% Loss Given Default (LGD) provision across channels, ranked channels with `RANK() OVER (...)`, and validated the default gap with a Chi-Square test ($\chi^2 = 189.85, p < 0.001$).
-- **Result:** Proved USSD generated a **negative -1.17% net yield (-KES 605K margin, 28.72% default, 73.81% KYC)** while Mobile App delivered **+7.15% net yield**, shaping our executive recommendation to enforce mandatory KYC gates and shift repeat volume to Mobile App (**+180 to +230 bps** projected yield gain).
+### 3. When should you use Mean vs. Median?
+Both measure central tendency, but they behave very differently under skew and outliers:
+- **Mean** (arithmetic average) uses every value and works best for symmetric, normally distributed metrics without extreme outliers (e.g., daily sensor readings or standardised test scores).
+- **Median** (50th percentile) is robust to extreme values and is the right choice for skewed commercial and financial metrics such as transaction values, household income, delivery times, or customer lifetime value—where a handful of whale accounts pull the mean upward and misrepresent the typical customer.
+
+---
+
+### 4. What does a p-value mean in plain business terms?
+A p-value measures how likely we would be to observe a difference at least as extreme as our sample result **if the null hypothesis (no real effect or difference) were actually true**.
+- Using a standard significance threshold of $\alpha = 0.05$, a p-value of $0.02$ means there is only a 2% chance of seeing that lift purely from random noise under the null hypothesis—giving us statistical evidence to reject the null.
+- **Crucial caveat:** Statistical significance ($p < 0.05$) does not automatically mean practical business significance; I always check effect size, confidence intervals, and sample size before recommending action.
+
+---
+
+### 5. How would you investigate a sudden drop in sales?
+I follow a structured diagnostic funnel rather than guessing:
+1. **Verify Data Integrity First:** Check ETL/pipeline freshness, missing partitions, duplicate/dropped joins, currency conversions, or tracking outage before assuming a real business drop.
+2. **Scope the Timeline & Granularity:** Pinpoint the exact date/hour the drop started and check whether it is a sudden step-change or gradual trend, adjusting for seasonality or public holidays.
+3. **Segment & Isolate:** Break sales down by region, channel, product category, customer type (new vs. returning), and device to see if the drop is isolated or universal.
+4. **Decompose the Metric:** Separate `Revenue = Traffic × Conversion Rate × Average Order Value (AOV)` to locate where the funnel broke (e.g., checkout error vs. traffic decline vs. pricing/promo expiry).
+5. **Cross-Check Context & Recommend:** Correlate findings with product releases, stockouts, or competitor moves, and present quantified findings with targeted next steps.
+
+---
+
+## Part 2: Two Behavioural Stories (STAR Method)
+
+### Story 1: Catching and Fixing a Fan-Out Join Inflation Error in the Capstone
+- **Situation:** During my PLP Data Analytics Capstone analysing commercial segment performance, initial multi-table SQL joins produced segment revenue totals that looked unusually high compared to summary controls.
+- **Task:** Verify the true underlying revenue grain, identify why the figures diverged, and ensure all downstream risk-adjusted growth metrics were accurate before presenting insights.
+- **Action:** I ran cardinality diagnostics (`COUNT(*) vs. COUNT(DISTINCT transaction_id)`) across each joined table in SQL and cross-checked row expansion in Python (pandas). I traced the bug to a many-to-many fan-out join on customer/order attributes, refactored the SQL using a deduplicated CTE aggregated at the transaction grain prior to joining, and built automated reconciliation checks comparing pre- and post-join totals.
+- **Result:** Eliminated ~34% duplicated revenue inflation across four commercial segments, shifted the ranking of top-performing segments once risk-adjusted growth was recalculated, and established a clean, reproducible pipeline documented in GitHub.
+
+### Story 2: Maintaining 99%+ Quality & Resolving Ambiguous Taxonomy Rules at CloudFactory
+- **Situation:** While working on a high-throughput bilingual data annotation and evaluation workflow at CloudFactory with strict 24–48-hour SLAs, a batch of edge-case Finance and Kiswahili language records contained conflicting guideline interpretations that threatened team calibration accuracy.
+- **Task:** Maintain my 99%+ quality score and >98% label accuracy while helping prevent cascading annotation errors across the wider squad.
+- **Action:** I compiled concrete edge-case examples with timestamped evidence, documented the specific rubric ambiguity in structured audit rationales, and escalated them proactively to team leads during our weekly calibration audit with proposed decision rules.
+- **Result:** Client guidelines were clarified for the entire team, calibration variance dropped across subsequent batches, and I sustained a 99%+ quality rating across 2,000+ completed deliverables without missing an SLA deadline.
